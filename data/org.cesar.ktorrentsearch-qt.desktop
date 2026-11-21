@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=KTorrentSearch Qt
+GenericName=Buscador de Torrents
+Comment=Buscador nativo multi-tracker en CachyOS UI con envío directo a Transmission Qt
+Exec=ktorrentsearch-qt %u
+Icon=org.cesar.ktorrentsearch-qt
+Terminal=false
+Categories=Network;FileTransfer;P2P;Qt;KDE;
+StartupNotify=true
