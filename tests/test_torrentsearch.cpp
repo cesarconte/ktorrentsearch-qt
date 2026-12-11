@@ -3,9 +3,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "enginesettingsdialog.h"
+#include "mainwindow.h"
 #include "torrentmodel.h"
 #include "torrentsearchbackend.h"
 
+#include <QAction>
 #include <QFile>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -207,6 +210,108 @@ private Q_SLOTS:
         QVERIFY(QFile::exists(piratebayPy));
         QVERIFY(!manager.hasRemovedEngines(tempSettings));
         QVERIFY(tempSettings.value(QStringLiteral("removedEngines")).toStringList().isEmpty());
+    }
+
+    void testEngineSettingsStagingAndCommit()
+    {
+        TorrentSearchBackend backend;
+        auto backendEnabled = [&backend](const QString &id, bool *found = nullptr) {
+            for (const QVariant &v : backend.engines()) {
+                const QVariantMap m = v.toMap();
+                if (m.value(QStringLiteral("id")).toString() == id) {
+                    if (found) {
+                        *found = true;
+                    }
+                    return m.value(QStringLiteral("enabled")).toBool();
+                }
+            }
+            if (found) {
+                *found = false;
+            }
+            return false;
+        };
+
+        const QString id = QStringLiteral("torlock");
+        bool found = false;
+        const bool orig = backendEnabled(id, &found);
+        QVERIFY(found);
+
+        // Preparar un cambio y descartarlo (equivale a Cancelar):
+        // el backend no debe enterarse.
+        {
+            EngineSettingsDialog dlg(&backend);
+            QVERIFY(dlg.hasEngine(id));
+            QVERIFY(dlg.stagedEngineEnabled(id) == orig);
+            QVERIFY(dlg.setEngineStagedEnabled(id, !orig));
+            QVERIFY(dlg.hasPendingChanges());
+            QCOMPARE(backendEnabled(id), orig);
+        }
+        QCOMPARE(backendEnabled(id), orig);
+
+        // Preparar el mismo cambio y aplicarlo (Aplicar/Aceptar):
+        {
+            EngineSettingsDialog dlg(&backend);
+            QVERIFY(dlg.setEngineStagedEnabled(id, !orig));
+            dlg.commitChanges();
+            QVERIFY(!dlg.hasPendingChanges());
+            QVERIFY(dlg.stagedEngineEnabled(id) == !orig);
+        }
+        QCOMPARE(backendEnabled(id), !orig);
+
+        // Restaurar el estado previo del usuario.
+        backend.setEngineEnabled(id, orig);
+        QCOMPARE(backendEnabled(id), orig);
+    }
+
+    void testEngineSettingsStagedRemoval()
+    {
+        TorrentSearchBackend backend;
+        const QString id = QStringLiteral("torlock");
+
+        auto backendHasEngine = [&backend](const QString &engineId) {
+            for (const QVariant &v : backend.engines()) {
+                if (v.toMap().value(QStringLiteral("id")).toString() == engineId) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        const bool hadRemovedEngines = backend.hasRemovedEngines();
+        QVERIFY(backendHasEngine(id));
+        {
+            EngineSettingsDialog dlg(&backend);
+            QVERIFY(dlg.stageRemoveEngine(id));
+            QVERIFY(!dlg.hasEngine(id));
+            QVERIFY(dlg.hasPendingChanges());
+            // Sin aplicar, el motor sigue existiendo en el backend.
+            QVERIFY(backendHasEngine(id));
+        }
+        // Al descartar el diálogo (Cancelar) no se ha borrado nada.
+        QVERIFY(backendHasEngine(id));
+        QCOMPARE(backend.hasRemovedEngines(), hadRemovedEngines);
+    }
+
+    void testSidebarToggle()
+    {
+        TorrentSearchBackend backend;
+        MainWindow window(&backend);
+
+        QWidget *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
+        QVERIFY(sidebar != nullptr);
+
+        window.setSidebarVisible(false);
+        QVERIFY(!window.isSidebarVisible());
+        QVERIFY(sidebar->isHidden());
+
+        window.setSidebarVisible(true);
+        QVERIFY(window.isSidebarVisible());
+        QVERIFY(!sidebar->isHidden());
+
+        // La misma acción de toolbar/menú mantiene su estado sincronizado.
+        QAction *toggle = window.findChild<QAction *>(QStringLiteral("sidebarAction"));
+        QVERIFY(toggle != nullptr);
+        QCOMPARE(toggle->isChecked(), window.isSidebarVisible());
     }
 };
 

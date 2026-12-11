@@ -4,36 +4,40 @@
  */
 
 #include "mainwindow.h"
+#include "enginesettingsdialog.h"
 #include "torrentsearchbackend.h"
 #include "torrentmodel.h"
 
+#include <QAction>
 #include <QApplication>
+#include <QCloseEvent>
 #include <QComboBox>
-#include <QDialog>
-#include <QDialogButtonBox>
-#include <QFileDialog>
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QFont>
 #include <QListWidget>
-#include <QMessageBox>
+#include <QPalette>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QSettings>
 #include <QSplitter>
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QTimer>
+#include <QToolBar>
 #include <QVBoxLayout>
 #include <QWidget>
 
 MainWindow::MainWindow(TorrentSearchBackend *backend, QWidget *parent)
     : QMainWindow(parent), m_backend(backend)
 {
-    setWindowTitle(QStringLiteral("KTorrentSearch Qt — Buscador de Torrents"));
+    setWindowTitle(QStringLiteral("KTorrentSearch"));
     resize(1180, 760);
 
     buildUi();
+    restoreUiState();
 
     connect(m_backend, &TorrentSearchBackend::totalResultsCountChanged, this, &MainWindow::onResultsChanged);
     connect(m_backend, &TorrentSearchBackend::filteredResultsCountChanged, this, &MainWindow::onResultsChanged);
@@ -105,10 +109,6 @@ void MainWindow::buildUi()
     });
     filterRow->addWidget(m_sortCombo);
 
-    QPushButton *enginesBtn = new QPushButton(QStringLiteral("Motores…"), central);
-    connect(enginesBtn, &QPushButton::clicked, this, &MainWindow::showEnginesInspector);
-    filterRow->addWidget(enginesBtn);
-
     QPushButton *clearBtn = new QPushButton(QStringLiteral("Limpiar"), central);
     connect(clearBtn, &QPushButton::clicked, this, &MainWindow::onClear);
     filterRow->addWidget(clearBtn);
@@ -157,23 +157,140 @@ void MainWindow::buildUi()
     m_splitter->setStretchFactor(1, 1);
     m_splitter->setSizes({230, 950});
 
-    setCentralWidget(m_splitter);
+    m_splitter->setHandleWidth(6);
+    connect(m_splitter, &QSplitter::splitterMoved, this, [this](int, int) {
+        if (isSidebarVisible()) {
+            m_savedSplitterSizes = m_splitter->sizes();
+        }
+    });
 
-    // Toast overlay (floating label)
+    setCentralWidget(m_splitter);
+    buildActions();
+
+    // Toast overlay (floating label). Sin colores propios: la hoja de
+    // estilo se construye en showToast() desde la paleta del tema (Breeze).
     m_toast = new QLabel(this);
-    m_toast->setStyleSheet(QStringLiteral("background: rgba(40,40,40,220); color: white; padding: 8px 14px; border-radius: 8px;"));
     m_toast->hide();
+}
+
+void MainWindow::buildActions()
+{
+    // Acciones estándar KDE: una sola QAction por botón de la toolbar
+    // (sin menús duplicados: la toolbar es el único acceso).
+
+    m_sidebarAction = new QAction(QStringLiteral("Barra lateral"), this);
+    m_sidebarAction->setObjectName(QStringLiteral("sidebarAction"));
+    m_sidebarAction->setCheckable(true);
+    m_sidebarAction->setChecked(true);
+    m_sidebarAction->setShortcut(QStringLiteral("Ctrl+B"));
+    m_sidebarAction->setToolTip(QStringLiteral("Mostrar u ocultar la barra lateral (Ctrl+B)"));
+    connect(m_sidebarAction, &QAction::triggered, this, [this](bool checked) {
+        setSidebarVisible(checked);
+    });
+
+    m_configureEnginesAction = new QAction(
+        QIcon::fromTheme(QStringLiteral("configure"),
+                         QIcon::fromTheme(QStringLiteral("preferences-system"))),
+        QStringLiteral("Configurar motores de búsqueda…"), this);
+    m_configureEnginesAction->setShortcut(QStringLiteral("Ctrl+,"));
+    m_configureEnginesAction->setToolTip(
+        QStringLiteral("Añadir, habilitar, deshabilitar o eliminar motores de búsqueda (Ctrl+,)"));
+    connect(m_configureEnginesAction, &QAction::triggered, this, [this]() {
+        showEngineSettings();
+    });
+
+    QToolBar *toolBar = addToolBar(QStringLiteral("Barra principal"));
+    toolBar->setMovable(false);
+    toolBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    toolBar->addAction(m_sidebarAction);
+    toolBar->addSeparator();
+    toolBar->addAction(m_configureEnginesAction);
+}
+
+bool MainWindow::isSidebarVisible() const
+{
+    // !isHidden(): estado propio del panel, independiente de que la
+    // ventana principal esté aún visible en pantalla.
+    return m_sidebar && !m_sidebar->isHidden();
+}
+
+void MainWindow::setSidebarVisible(bool visible)
+{
+    if (!m_sidebar || !m_splitter) {
+        return;
+    }
+
+    if (visible) {
+        m_sidebar->show();
+        QList<int> sizes = m_savedSplitterSizes;
+        if (sizes.size() != 2 || sizes.at(0) < 80) {
+            sizes = {230, qMax(0, m_splitter->width() - 230)};
+        }
+        m_splitter->setSizes(sizes);
+    } else {
+        if (isSidebarVisible() && m_splitter->sizes().value(0, 0) >= 80) {
+            m_savedSplitterSizes = m_splitter->sizes();
+        }
+        m_sidebar->hide();
+    }
+
+    if (m_sidebarAction) {
+        m_sidebarAction->setChecked(visible);
+        m_sidebarAction->setIcon(QIcon::fromTheme(visible ? QStringLiteral("sidebar-collapse-left")
+                                                          : QStringLiteral("sidebar-expand-left"),
+                                                   QIcon::fromTheme(QStringLiteral("sidebar-show"))));
+        m_sidebarAction->setToolTip(visible ? QStringLiteral("Ocultar la barra lateral (Ctrl+B)")
+                                            : QStringLiteral("Mostrar la barra lateral (Ctrl+B)"));
+    }
+}
+
+void MainWindow::restoreUiState()
+{
+    const QSettings settings(QStringLiteral("Cesar"), QStringLiteral("ktorrentsearch-qt"));
+    const QVariantList saved = settings.value(QStringLiteral("ui/splitterSizes")).toList();
+    if (saved.size() == 2) {
+        m_savedSplitterSizes = {saved.at(0).toInt(), saved.at(1).toInt()};
+    }
+    setSidebarVisible(settings.value(QStringLiteral("ui/sidebarVisible"), true).toBool());
+}
+
+void MainWindow::saveUiState() const
+{
+    QSettings settings(QStringLiteral("Cesar"), QStringLiteral("ktorrentsearch-qt"));
+    settings.setValue(QStringLiteral("ui/sidebarVisible"), isSidebarVisible());
+
+    const QList<int> sizes = (isSidebarVisible() && m_splitter) ? m_splitter->sizes() : m_savedSplitterSizes;
+    if (sizes.size() == 2) {
+        QVariantList saved;
+        saved.reserve(sizes.size());
+        for (int size : sizes) {
+            saved.append(size);
+        }
+        settings.setValue(QStringLiteral("ui/splitterSizes"), saved);
+    }
+    settings.sync();
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    saveUiState();
+    QMainWindow::closeEvent(event);
 }
 
 void MainWindow::buildSidebar()
 {
     m_sidebar = new QWidget(this);
+    m_sidebar->setObjectName(QStringLiteral("sidebar"));
     QVBoxLayout *sidebarLayout = new QVBoxLayout(m_sidebar);
     sidebarLayout->setContentsMargins(8, 8, 8, 8);
     sidebarLayout->setSpacing(6);
 
     QLabel *catLabel = new QLabel(QStringLiteral("Categorías"), m_sidebar);
-    catLabel->setStyleSheet(QStringLiteral("font-weight: bold; color: gray;"));
+    {
+        QFont sectionFont = catLabel->font();
+        sectionFont.setBold(true);
+        catLabel->setFont(sectionFont);
+    }
     sidebarLayout->addWidget(catLabel);
 
     m_categoryList = new QListWidget(m_sidebar);
@@ -187,15 +304,23 @@ void MainWindow::buildSidebar()
     });
     sidebarLayout->addWidget(m_categoryList);
 
-    QLabel *engLabel = new QLabel(QStringLiteral("Motores"), m_sidebar);
-    engLabel->setStyleSheet(QStringLiteral("font-weight: bold; color: gray;"));
+    QLabel *engLabel = new QLabel(QStringLiteral("Filtrar por motor"), m_sidebar);
+    {
+        QFont sectionFont = engLabel->font();
+        sectionFont.setBold(true);
+        engLabel->setFont(sectionFont);
+    }
     sidebarLayout->addWidget(engLabel);
 
     // All engines item
     QListWidgetItem *allItem = new QListWidgetItem(QStringLiteral("Todos los motores"), m_engineList);
     allItem->setData(Qt::UserRole, QStringLiteral("all"));
-    // engine list below
+    // engine list below: solo filtra resultados (la gestión está en el
+    // botón «Configurar motores de búsqueda…» de la barra de herramientas)
     m_engineList = new QListWidget(m_sidebar);
+    m_engineList->setToolTip(QStringLiteral("Clic: filtrar los resultados por motor\n"
+                                            "La gestión de motores está en el botón "
+                                            "«Configurar motores de búsqueda…» (Ctrl+,)"));
     connect(m_engineList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item){
         const QString id = item->data(Qt::UserRole).toString();
         if (id == QStringLiteral("all")) {
@@ -213,7 +338,11 @@ void MainWindow::buildSidebar()
 
     // recent searches
     QLabel *recentLabel = new QLabel(QStringLiteral("Búsquedas recientes"), m_sidebar);
-    recentLabel->setStyleSheet(QStringLiteral("font-weight: bold; color: gray;"));
+    {
+        QFont sectionFont = recentLabel->font();
+        sectionFont.setBold(true);
+        recentLabel->setFont(sectionFont);
+    }
     sidebarLayout->addWidget(recentLabel);
     QListWidget *recentList = new QListWidget(m_sidebar);
     recentList->setMaximumHeight(120);
@@ -249,11 +378,20 @@ void MainWindow::refreshCategories()
 
 void MainWindow::refreshEngines()
 {
+    // Colores siempre de la paleta del tema (Breeze claro/oscuro), nunca
+    // valores RGB fijos: el resaltado usa Highlight/HighlightedText y el
+    // motor deshabilitado, el color de texto del grupo Disabled.
+    const QPalette palette = m_engineList->palette();
+    const QColor highlight = palette.color(QPalette::Highlight);
+    const QColor highlightedText = palette.color(QPalette::HighlightedText);
+    const QColor disabledText = palette.color(QPalette::Disabled, QPalette::Text);
+
     m_engineList->clear();
     QListWidgetItem *allItem = new QListWidgetItem(QStringLiteral("Todos los motores"), m_engineList);
     allItem->setData(Qt::UserRole, QStringLiteral("all"));
     if (m_backend->resultsModel()->engineFilter() == QStringLiteral("all")) {
-        allItem->setBackground(QColor(220, 235, 255));
+        allItem->setBackground(highlight);
+        allItem->setForeground(highlightedText);
     }
 
     const QVariantList engines = m_backend->engines();
@@ -271,9 +409,12 @@ void MainWindow::refreshEngines()
         if (rc > 0) label += QStringLiteral("  (%1)").arg(rc);
         QListWidgetItem *it = new QListWidgetItem(label, m_engineList);
         it->setData(Qt::UserRole, id);
-        if (!enabled) it->setForeground(Qt::gray);
+        if (!enabled) {
+            it->setForeground(disabledText);
+        }
         if (m_backend->resultsModel()->engineFilter() == id) {
-            it->setBackground(QColor(220, 235, 255));
+            it->setBackground(highlight);
+            it->setForeground(highlightedText);
         }
     }
 
@@ -415,91 +556,9 @@ void MainWindow::onDownloadRow(int row)
     m_backend->downloadByLink(link, engineId, title);
 }
 
-void MainWindow::showEnginesInspector()
+void MainWindow::showEngineSettings()
 {
-    QDialog dlg(this);
-    dlg.setWindowTitle(QStringLiteral("Motores de búsqueda"));
-    dlg.resize(640, 480);
-    QVBoxLayout *layout = new QVBoxLayout(&dlg);
-
-    QTableWidget *t = new QTableWidget(&dlg);
-    t->setColumnCount(3);
-    t->setHorizontalHeaderLabels({QStringLiteral("Nombre"), QStringLiteral("Habilitado"), QStringLiteral("Resultados")});
-    t->horizontalHeader()->setStretchLastSection(true);
-    t->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    layout->addWidget(t);
-
-    auto populate = [&](){
-        const QVariantList engines = m_backend->engines();
-        t->setRowCount(engines.size());
-        for (int i = 0; i < engines.size(); ++i) {
-            const QVariantMap m = engines.at(i).toMap();
-            t->setItem(i, 0, new QTableWidgetItem(m.value(QStringLiteral("name")).toString()));
-            QTableWidgetItem *cb = new QTableWidgetItem();
-            cb->setFlags(cb->flags() | Qt::ItemIsUserCheckable);
-            cb->setCheckState(m.value(QStringLiteral("enabled")).toBool() ? Qt::Checked : Qt::Unchecked);
-            cb->setData(Qt::UserRole, m.value(QStringLiteral("id")).toString());
-            t->setItem(i, 1, cb);
-            t->setItem(i, 2, new QTableWidgetItem(QString::number(m.value(QStringLiteral("resultCount")).toInt())));
-        }
-    };
-    populate();
-
-    QHBoxLayout *btnRow = new QHBoxLayout();
-    QPushButton *enableAll = new QPushButton(QStringLiteral("Habilitar todos"), &dlg);
-    QPushButton *disableAll = new QPushButton(QStringLiteral("Deshabilitar todos"), &dlg);
-    QPushButton *removeBtn = new QPushButton(QStringLiteral("Eliminar"), &dlg);
-    QPushButton *restoreBtn = new QPushButton(QStringLiteral("Restaurar"), &dlg);
-    QPushButton *updateBtn = new QPushButton(QStringLiteral("Actualizar"), &dlg);
-    QPushButton *refreshBtn = new QPushButton(QStringLiteral("Refrescar"), &dlg);
-    QPushButton *installBtn = new QPushButton(QStringLiteral("Instalar plugin…"), &dlg);
-    btnRow->addWidget(enableAll);
-    btnRow->addWidget(disableAll);
-    btnRow->addWidget(removeBtn);
-    btnRow->addWidget(restoreBtn);
-    btnRow->addWidget(updateBtn);
-    btnRow->addWidget(refreshBtn);
-    btnRow->addWidget(installBtn);
-    layout->addLayout(btnRow);
-
-    connect(enableAll, &QPushButton::clicked, this, [this, populate](){ m_backend->setAllEnginesEnabled(true); populate(); refreshEngines(); });
-    connect(disableAll, &QPushButton::clicked, this, [this, populate](){ m_backend->setAllEnginesEnabled(false); populate(); refreshEngines(); });
-    connect(removeBtn, &QPushButton::clicked, this, [this, t, populate](){
-        const int row = t->currentRow();
-        if (row < 0) return;
-        const QString id = t->item(row, 1)->data(Qt::UserRole).toString();
-        if (id.isEmpty()) return;
-        if (QMessageBox::question(this, QStringLiteral("Eliminar motor"), QStringLiteral("¿Eliminar %1?").arg(id)) == QMessageBox::Yes) {
-            m_backend->removeEngine(id);
-            populate();
-            refreshEngines();
-        }
-    });
-    connect(restoreBtn, &QPushButton::clicked, this, [this, populate](){ m_backend->restoreDefaultEngines(); populate(); refreshEngines(); });
-    connect(updateBtn, &QPushButton::clicked, this, [this](){ m_backend->updateEngines(); });
-    connect(refreshBtn, &QPushButton::clicked, this, [this, populate](){ m_backend->refreshEngines(); populate(); refreshEngines(); });
-    connect(installBtn, &QPushButton::clicked, this, [this, populate](){
-        const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Instalar plugin"), QString(), QStringLiteral("Python (*.py)"));
-        if (path.isEmpty()) return;
-        if (m_backend->installPluginFromFile(path)) {
-            populate();
-            refreshEngines();
-        }
-    });
-    // checkbox toggles
-    connect(t, &QTableWidget::cellChanged, this, [this, t](int row, int col){
-        if (col != 1) return;
-        QTableWidgetItem *cb = t->item(row, col);
-        if (!cb) return;
-        const QString id = cb->data(Qt::UserRole).toString();
-        if (id.isEmpty()) return;
-        m_backend->setEngineEnabled(id, cb->checkState() == Qt::Checked);
-    });
-
-    QDialogButtonBox *box = new QDialogButtonBox(QDialogButtonBox::Close, &dlg);
-    connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-    layout->addWidget(box);
-
+    EngineSettingsDialog dlg(m_backend, this);
     dlg.exec();
     refreshEngines();
 }
@@ -508,9 +567,19 @@ void MainWindow::showToast(const QString &message, bool isError)
 {
     if (message.trimmed().isEmpty()) return;
     m_toast->setText(message);
-    m_toast->setStyleSheet(isError
-        ? QStringLiteral("background: rgba(220,60,60,230); color: white; padding: 8px 14px; border-radius: 8px;")
-        : QStringLiteral("background: rgba(40,40,40,220); color: white; padding: 8px 14px; border-radius: 8px;"));
+
+    // Fondo/texto derivados de la paleta del tema (Breeze), con la misma
+    // transparencia de antes; el error usa Highlight/HighlightedText.
+    const QPalette palette = m_toast->palette();
+    const QColor bg = isError ? palette.color(QPalette::Highlight) : palette.color(QPalette::Window);
+    const QColor fg = isError ? palette.color(QPalette::HighlightedText) : palette.color(QPalette::WindowText);
+    const QColor border = palette.color(QPalette::Mid);
+    const auto rgba = [](const QColor &c, int alpha) {
+        return QStringLiteral("rgba(%1, %2, %3, %4)").arg(c.red()).arg(c.green()).arg(c.blue()).arg(alpha);
+    };
+    m_toast->setStyleSheet(
+        QStringLiteral("background: %1; color: %2; border: 1px solid %3; padding: 8px 14px; border-radius: 8px;")
+            .arg(rgba(bg, 235), fg.name(), rgba(border, 255)));
     m_toast->adjustSize();
     const int x = width() - m_toast->width() - 24;
     const int y = height() - m_toast->height() - 40;

@@ -30,6 +30,7 @@ find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS
     CoreAddons
     I18n
     KIO
+    WidgetsAddons
 )
 
 add_library(ktorrentsearch_qt_core STATIC
@@ -41,6 +42,8 @@ add_library(ktorrentsearch_qt_core STATIC
     src/torrentclientlauncher.cpp
     src/torrentsearchbackend.h
     src/torrentsearchbackend.cpp
+    src/enginesettingsdialog.h
+    src/enginesettingsdialog.cpp
     src/mainwindow.h
     src/mainwindow.cpp
 )
@@ -57,6 +60,7 @@ target_link_libraries(ktorrentsearch_qt_core PUBLIC
     KF6::CoreAddons
     KF6::I18n
     KF6::KIOGui
+    KF6::WidgetsAddons
 )
 
 add_executable(ktorrentsearch-qt
@@ -68,8 +72,21 @@ target_link_libraries(ktorrentsearch-qt PRIVATE
 )
 
 install(TARGETS ktorrentsearch-qt ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
-install(DIRECTORY data/nova3 DESTINATION ${KDE_INSTALL_DATADIR}/ktorrentsearch-qt)
-install(FILES data/org.cesar.ktorrentsearch-qt.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+install(DIRECTORY data/nova3
+    DESTINATION ${KDE_INSTALL_DATADIR}/ktorrentsearch-qt
+    PATTERN "__pycache__" EXCLUDE
+    PATTERN "*.pyc" EXCLUDE
+    PATTERN "*.pyo" EXCLUDE
+)
+# Generar el .desktop con la ruta absoluta del binario: así funciona desde el
+# lanzador aunque el prefijo sea ~/.local y ~/.local/bin no esté en el PATH
+# de la sesión gráfica.
+configure_file(data/org.cesar.ktorrentsearch-qt.desktop
+    ${CMAKE_CURRENT_BINARY_DIR}/org.cesar.ktorrentsearch-qt.desktop @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.cesar.ktorrentsearch-qt.desktop
+    DESTINATION ${KDE_INSTALL_APPDIR})
+install(FILES data/org.cesar.ktorrentsearch-qt.svg
+    DESTINATION ${KDE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 
 include(CTest)
 if(BUILD_TESTING)

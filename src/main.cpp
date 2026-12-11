@@ -17,11 +17,13 @@ int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("ktorrentsearch-qt"));
-    app.setApplicationDisplayName(QStringLiteral("KTorrentSearch Qt — Buscador de Torrents"));
+    app.setApplicationVersion(QStringLiteral("1.0.0"));
+    app.setApplicationDisplayName(QStringLiteral("KTorrentSearch"));
     app.setOrganizationName(QStringLiteral("Cesar"));
     app.setOrganizationDomain(QStringLiteral("cesar.org"));
     app.setDesktopFileName(QStringLiteral("org.cesar.ktorrentsearch-qt"));
-    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("ktorrent")));
+    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("org.cesar.ktorrentsearch-qt"),
+                                       QIcon::fromTheme(QStringLiteral("ktorrent"))));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Buscador nativo de Torrents (QtWidgets) con integración directa en Transmission Qt"));

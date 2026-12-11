@@ -176,9 +176,13 @@ void TorrentEngineManager::ensureNovaRuntime(const QString &novaDir, const QStri
 {
     QDir().mkpath(novaDir + QStringLiteral("/engines"));
 
+    const QString appDir = QCoreApplication::applicationDirPath();
     const QStringList candidateRoots = {
-        QCoreApplication::applicationDirPath() + QStringLiteral("/../share/ktorrentsearch-qt/nova3"),
-        QStringLiteral("/home/cesar/Proyectos/ktorrentsearch-qt/data/nova3"),
+        // Instalado (p. ej. /usr/bin o ~/.local/bin -> ../share/ktorrentsearch-qt/nova3)
+        appDir + QStringLiteral("/../share/ktorrentsearch-qt/nova3"),
+        // Árbol de fuentes sin instalar: <src>/build/bin -> <src>/data/nova3
+        appDir + QStringLiteral("/../../data/nova3"),
+        QStringLiteral("/usr/share/ktorrentsearch-qt/nova3"),
         QDir::homePath() + QStringLiteral("/.local/share/qBittorrent/nova3"),
     };
 

@@ -9,6 +9,8 @@
 #include <QPushButton>
 
 class TorrentSearchBackend;
+class QAction;
+class QCloseEvent;
 class QTableWidget;
 class QLineEdit;
 class QLabel;
@@ -24,6 +26,14 @@ class MainWindow : public QMainWindow
 public:
     explicit MainWindow(TorrentSearchBackend *backend, QWidget *parent = nullptr);
 
+    // Barra lateral (categorías / filtro por motor / recientes). Patrón KDE:
+    // acción alternable en toolbar y menú Ver, atajo Ctrl+B, estado persistido.
+    bool isSidebarVisible() const;
+    void setSidebarVisible(bool visible);
+
+protected:
+    void closeEvent(QCloseEvent *event) override;
+
 private Q_SLOTS:
     void onSearch();
     void onStop();
@@ -37,12 +47,15 @@ private Q_SLOTS:
     void onMinSeedsChanged(int index);
     void onCellDoubleClicked(int row, int column);
     void onDownloadRow(int row);
-    void showEnginesInspector();
+    void showEngineSettings();
     void showToast(const QString &message, bool isError);
 
 private:
     void buildUi();
+    void buildActions();
     void buildSidebar();
+    void restoreUiState();
+    void saveUiState() const;
     void refreshCategories();
     void refreshEngines();
     void refreshResults();
@@ -52,6 +65,9 @@ private:
 
     QSplitter *m_splitter = nullptr;
     QWidget *m_sidebar = nullptr;
+    QAction *m_sidebarAction = nullptr;
+    QAction *m_configureEnginesAction = nullptr;
+    QList<int> m_savedSplitterSizes;
     QListWidget *m_categoryList = nullptr;
     QListWidget *m_engineList = nullptr;
 
