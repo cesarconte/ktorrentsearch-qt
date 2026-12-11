@@ -19,6 +19,8 @@ class QSplitter;
 class QListWidget;
 class QComboBox;
 class QDockWidget;
+class QMenu;
+class QPoint;
 
 class MainWindow : public QMainWindow
 {
@@ -30,6 +32,12 @@ public:
     // acción alternable en toolbar y menú Ver, atajo Ctrl+B, estado persistido.
     bool isSidebarVisible() const;
     void setSidebarVisible(bool visible);
+
+    // Menú contextual de los resultados (como el de qBittorrent):
+    // descargar en Transmission Qt, abrir la página de descripción y
+    // copiar nombre/enlace/URL de la descripción de las filas
+    // seleccionadas. Público para poder probarlo; el menú no se muestra.
+    QMenu *createResultsContextMenu();
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -47,6 +55,7 @@ private Q_SLOTS:
     void onMinSeedsChanged(int index);
     void onCellDoubleClicked(int row, int column);
     void onDownloadRow(int row);
+    void onResultsContextMenu(const QPoint &pos);
     void showEngineSettings();
     void showToast(const QString &message, bool isError);
 
@@ -60,6 +69,7 @@ private:
     void refreshEngines();
     void refreshResults();
     void updateProgress();
+    QList<int> selectedResultRows() const;
 
     TorrentSearchBackend *m_backend = nullptr;
 

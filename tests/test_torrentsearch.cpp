@@ -9,8 +9,12 @@
 #include "torrentsearchbackend.h"
 
 #include <QAction>
+#include <QClipboard>
 #include <QFile>
+#include <QGuiApplication>
+#include <QMenu>
 #include <QSettings>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -410,6 +414,131 @@ private Q_SLOTS:
 
         backend.setFilterExactResults(orig);
         QCOMPARE(backend.filterExactResults(), orig);
+    }
+
+    void testResultsContextMenu()
+    {
+        TorrentSearchBackend backend;
+        MainWindow window(&backend);
+
+        auto *table = window.findChild<QTableWidget *>(QStringLiteral("resultsTable"));
+        QVERIFY(table != nullptr);
+        QVERIFY(table->contextMenuPolicy() == Qt::CustomContextMenu);
+        QVERIFY(table->selectionMode() == QAbstractItemView::ExtendedSelection);
+
+        const QString link1 = QStringLiteral(
+            "magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        const QString link2 = QStringLiteral(
+            "magnet:?xt=urn:btih:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+        const auto addResult = [&backend](const QString &line) {
+            auto item = TorrentListModel::parseNovaLine(line, QStringLiteral("piratebay"),
+                                                        QStringLiteral("The Pirate Bay"));
+            QVERIFY(item.has_value());
+            backend.sourceModel()->addOrMergeItem(*item);
+        };
+        addResult(link1 + QStringLiteral("|Ubuntu%2024.04%20Desktop|4000000000|10|2|https://example.org"
+                                         "|https://example.org/desc/1|1700000100"));
+        addResult(link2 + QStringLiteral("|CachyOS%20Desktop|3000000000|150|20|https://example.org"
+                                         "||1700000500"));
+        QCOMPARE(table->rowCount(), 2);
+
+        const auto rowForName = [&table](const QString &name) {
+            for (int row = 0; row < table->rowCount(); ++row) {
+                if (table->item(row, 0) && table->item(row, 0)->text() == name) {
+                    return row;
+                }
+            }
+            return -1;
+        };
+        const int ubuntuRow = rowForName(QStringLiteral("Ubuntu 24.04 Desktop"));
+        const int cachyRow = rowForName(QStringLiteral("CachyOS Desktop"));
+        QVERIFY(ubuntuRow >= 0);
+        QVERIFY(cachyRow >= 0);
+
+        const auto actionOf = [](QMenu *menu, const QString &objectName) {
+            return menu->findChild<QAction *>(objectName);
+        };
+
+        // Una fila seleccionada, con página de descripción.
+        table->clearSelection();
+        table->selectRow(ubuntuRow);
+        {
+            QMenu *menu = window.createResultsContextMenu();
+            QVERIFY(menu != nullptr);
+            QAction *download = actionOf(menu, QStringLiteral("resultDownloadAction"));
+            QAction *openDesc = actionOf(menu, QStringLiteral("resultOpenDescriptionAction"));
+            QAction *copyName = actionOf(menu, QStringLiteral("resultCopyNameAction"));
+            QAction *copyLink = actionOf(menu, QStringLiteral("resultCopyLinkAction"));
+            QAction *copyDesc = actionOf(menu, QStringLiteral("resultCopyDescLinkAction"));
+            QVERIFY(download != nullptr && download->isEnabled());
+            QVERIFY(openDesc != nullptr && openDesc->isEnabled());
+            QVERIFY(copyName != nullptr && copyName->isEnabled());
+            QVERIFY(copyLink != nullptr && copyLink->isEnabled());
+            QVERIFY(copyDesc != nullptr && copyDesc->isEnabled());
+
+            // No se dispara «Descargar» (lanzaría Transmission Qt) ni
+            // «Abrir página» (abriría el navegador) en la prueba: solo
+            // las copias, que son seguras con la plataforma offscreen.
+            copyName->trigger();
+            QCOMPARE(QGuiApplication::clipboard()->text(),
+                     QStringLiteral("Ubuntu 24.04 Desktop"));
+            copyLink->trigger();
+            QCOMPARE(QGuiApplication::clipboard()->text(), link1);
+            copyDesc->trigger();
+            QCOMPARE(QGuiApplication::clipboard()->text(),
+                     QStringLiteral("https://example.org/desc/1"));
+            delete menu;
+        }
+
+        // Una fila seleccionada sin página de descripción.
+        table->clearSelection();
+        table->selectRow(cachyRow);
+        {
+            QMenu *menu = window.createResultsContextMenu();
+            QAction *download = actionOf(menu, QStringLiteral("resultDownloadAction"));
+            QAction *openDesc = actionOf(menu, QStringLiteral("resultOpenDescriptionAction"));
+            QAction *copyDesc = actionOf(menu, QStringLiteral("resultCopyDescLinkAction"));
+            QVERIFY(download != nullptr && download->isEnabled());
+            QVERIFY(openDesc != nullptr && !openDesc->isEnabled());
+            QVERIFY(copyDesc != nullptr && !copyDesc->isEnabled());
+            delete menu;
+        }
+
+        // Selección múltiple: copiar junta los valores con saltos de línea.
+        table->clearSelection();
+        table->selectRow(table->rowCount() > 0 ? 0 : -1);
+        table->selectionModel()->select(
+            table->model()->index(1, 0),
+            QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        QCOMPARE(table->selectionModel()->selectedRows().size(), 2);
+        {
+            QMenu *menu = window.createResultsContextMenu();
+            QAction *copyName = actionOf(menu, QStringLiteral("resultCopyNameAction"));
+            QVERIFY(copyName != nullptr && copyName->isEnabled());
+            copyName->trigger();
+            const QStringList copied =
+                QGuiApplication::clipboard()->text().split(QLatin1Char('\n'));
+            QCOMPARE(copied.size(), 2);
+            QVERIFY(copied.contains(QStringLiteral("Ubuntu 24.04 Desktop")));
+            QVERIFY(copied.contains(QStringLiteral("CachyOS Desktop")));
+            delete menu;
+        }
+
+        // Sin selección: ninguna acción de resultado está habilitada.
+        table->clearSelection();
+        {
+            QMenu *menu = window.createResultsContextMenu();
+            for (const QString &objectName : {QStringLiteral("resultDownloadAction"),
+                                              QStringLiteral("resultOpenDescriptionAction"),
+                                              QStringLiteral("resultCopyNameAction"),
+                                              QStringLiteral("resultCopyLinkAction"),
+                                              QStringLiteral("resultCopyDescLinkAction")}) {
+                QAction *action = actionOf(menu, objectName);
+                QVERIFY(action != nullptr);
+                QVERIFY(!action->isEnabled());
+            }
+            delete menu;
+        }
     }
 
     void testRecentSearchesCapAndLimit()

@@ -64,6 +64,13 @@ ktorrentsearch-qt --help
   10; 0 = sin historial) que borra automáticamente las entradas más
   antiguas al superarlo. Se aplica solo al buscar, sin procesos en
   segundo plano: la lista vive acotada en memoria y en `QSettings`.
+- **Resultados**: doble clic en una fila para enviarla a Transmission Qt.
+  El **menú contextual** (clic derecho sobre una fila, como en qBittorrent)
+  ofrece descargar en Transmission Qt, abrir la página de descripción y
+  copiar (nombre, enlace de descarga o URL de la descripción). Con
+  **Ctrl+clic** se seleccionan varias filas y las acciones se aplican a
+  todas (las descargas se envían una a una y las copias se unen con saltos
+  de línea).
 - **Motores de búsqueda**: botón **«Configurar motores de búsqueda…»** de
   la barra de herramientas (atajo **Ctrl+,**). Desde ahí se
   puede **añadir** un plugin `.py`, **habilitar/deshabilitar** motores,

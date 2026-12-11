@@ -12,13 +12,16 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
+#include <QGuiApplication>
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QFont>
 #include <QListWidget>
+#include <QMenu>
 #include <QPalette>
 #include <QProgressBar>
 #include <QPushButton>
@@ -31,6 +34,8 @@
 #include <QToolBar>
 #include <QVBoxLayout>
 #include <QWidget>
+
+#include <algorithm>
 
 MainWindow::MainWindow(TorrentSearchBackend *backend, QWidget *parent)
     : QMainWindow(parent), m_backend(backend)
@@ -135,12 +140,17 @@ void MainWindow::buildUi()
 
     // Results table
     m_table = new QTableWidget(central);
+    m_table->setObjectName(QStringLiteral("resultsTable"));
     m_table->setColumnCount(ColCount);
     QStringList headers;
     headers << QStringLiteral("Nombre") << QStringLiteral("Tamaño") << QStringLiteral("Semillas")
             << QStringLiteral("Leechers") << QStringLiteral("Motor") << QStringLiteral("Fecha");
     m_table->setHorizontalHeaderLabels(headers);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    // Selección múltiple, como en qBittorrent: el menú contextual
+    // actúa sobre todas las filas seleccionadas.
+    m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_table->setContextMenuPolicy(Qt::CustomContextMenu);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->setSortingEnabled(false);
     m_table->horizontalHeader()->setStretchLastSection(false);
@@ -152,6 +162,7 @@ void MainWindow::buildUi()
     m_table->horizontalHeader()->setSectionResizeMode(DateCol, QHeaderView::ResizeToContents);
     connect(m_table->horizontalHeader(), &QHeaderView::sectionClicked, this, &MainWindow::onHeaderClicked);
     connect(m_table, &QTableWidget::cellDoubleClicked, this, &MainWindow::onCellDoubleClicked);
+    connect(m_table, &QWidget::customContextMenuRequested, this, &MainWindow::onResultsContextMenu);
     centralLayout->addWidget(m_table, 1);
 
     // Status row
@@ -608,6 +619,149 @@ void MainWindow::onDownloadRow(int row)
     const QString engineId = nameItem->data(Qt::UserRole + 1).toString();
     const QString title = nameItem->text();
     m_backend->downloadByLink(link, engineId, title);
+}
+
+QList<int> MainWindow::selectedResultRows() const
+{
+    QList<int> rows;
+    if (m_table && m_table->selectionModel()) {
+        for (const QModelIndex &index : m_table->selectionModel()->selectedRows()) {
+            rows.append(index.row());
+        }
+    }
+    std::sort(rows.begin(), rows.end());
+    rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+    return rows;
+}
+
+QMenu *MainWindow::createResultsContextMenu()
+{
+    // Mismo menú que el contextual de resultados de qBittorrent
+    // (SearchJobWidget::contextMenuEvent), adaptado a este destino:
+    // aquí no hay «ventana de descarga» propia —todo va a
+    // Transmission Qt—, así que descargar es una única acción.
+    auto *menu = new QMenu(m_table);
+    menu->setObjectName(QStringLiteral("resultsContextMenu"));
+
+    const QList<int> rows = selectedResultRows();
+    auto *proxy = m_backend->resultsModel();
+
+    const auto fieldValues = [proxy, rows](const QString &key) {
+        QStringList values;
+        for (int row : rows) {
+            const QString value = proxy->getRow(row).value(key).toString().trimmed();
+            if (!value.isEmpty()) {
+                values.append(value);
+            }
+        }
+        return values;
+    };
+
+    const QStringList names = fieldValues(QStringLiteral("name"));
+    const QStringList links = fieldValues(QStringLiteral("link"));
+    const QStringList descLinks = fieldValues(QStringLiteral("descLink"));
+    // Solo se abre en el navegador una URL web; un enlace local
+    // («file:…») procedente de un motor no se abre, igual que en
+    // qBittorrent. Sí se puede copiar tal cual.
+    QStringList openableDescLinks;
+    for (const QString &url : descLinks) {
+        if (url.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive)
+            || url.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
+            openableDescLinks.append(url);
+        }
+    }
+
+    const auto copyTexts = [this](const QStringList &texts, const QString &toast) {
+        if (texts.isEmpty()) {
+            return;
+        }
+        if (QClipboard *clipboard = QGuiApplication::clipboard()) {
+            clipboard->setText(texts.join(QLatin1Char('\n')));
+        }
+        showToast(toast, false);
+    };
+
+    QAction *downloadAction = menu->addAction(
+        QIcon::fromTheme(QStringLiteral("download"),
+                         QIcon::fromTheme(QStringLiteral("downloading"))),
+        QStringLiteral("Descargar en Transmission Qt"), this,
+        [this, rows]() {
+            for (int row : rows) {
+                onDownloadRow(row);
+            }
+        });
+    downloadAction->setObjectName(QStringLiteral("resultDownloadAction"));
+    downloadAction->setEnabled(!links.isEmpty());
+
+    menu->addSeparator();
+
+    QAction *openDescriptionAction = menu->addAction(
+        QIcon::fromTheme(QStringLiteral("application-url"),
+                         QIcon::fromTheme(QStringLiteral("document-open"))),
+        QStringLiteral("Abrir página de descripción"), this,
+        [this, openableDescLinks]() {
+            for (const QString &url : openableDescLinks) {
+                m_backend->openDescriptionPage(url);
+            }
+        });
+    openDescriptionAction->setObjectName(QStringLiteral("resultOpenDescriptionAction"));
+    openDescriptionAction->setEnabled(!openableDescLinks.isEmpty());
+
+    QMenu *copyMenu = menu->addMenu(
+        QIcon::fromTheme(QStringLiteral("edit-copy"),
+                         QIcon::fromTheme(QStringLiteral("insert-link"))),
+        QStringLiteral("Copiar"));
+    copyMenu->setObjectName(QStringLiteral("resultCopyMenu"));
+
+    QAction *copyNameAction = copyMenu->addAction(
+        QStringLiteral("Nombre"), this,
+        [copyTexts, names]() {
+            copyTexts(names, QStringLiteral("Nombre copiado al portapapeles"));
+        });
+    copyNameAction->setObjectName(QStringLiteral("resultCopyNameAction"));
+    copyNameAction->setEnabled(!names.isEmpty());
+
+    QAction *copyLinkAction = copyMenu->addAction(
+        QStringLiteral("Enlace de descarga"), this,
+        [this, links]() {
+            if (!links.isEmpty()) {
+                m_backend->copyMagnetOrLink(links.join(QLatin1Char('\n')));
+            }
+        });
+    copyLinkAction->setObjectName(QStringLiteral("resultCopyLinkAction"));
+    copyLinkAction->setEnabled(!links.isEmpty());
+
+    QAction *copyDescLinkAction = copyMenu->addAction(
+        QStringLiteral("URL de la página de descripción"), this,
+        [copyTexts, descLinks]() {
+            copyTexts(descLinks, QStringLiteral("URL de la descripción copiada al portapapeles"));
+        });
+    copyDescLinkAction->setObjectName(QStringLiteral("resultCopyDescLinkAction"));
+    copyDescLinkAction->setEnabled(!descLinks.isEmpty());
+
+    return menu;
+}
+
+void MainWindow::onResultsContextMenu(const QPoint &pos)
+{
+    if (!m_table) {
+        return;
+    }
+
+    // Clic derecho sobre una fila no seleccionada: seleccionarla
+    // primero (comportamiento estándar), para que el menú actúe
+    // sobre ella. Sobre otra ya seleccionada se respeta la selección
+    // múltiple.
+    const QModelIndex index = m_table->indexAt(pos);
+    if (index.isValid() && m_table->selectionModel()
+        && !m_table->selectionModel()->isRowSelected(index.row(), QModelIndex())) {
+        m_table->clearSelection();
+        m_table->selectRow(index.row());
+    }
+
+    QMenu *menu = createResultsContextMenu();
+    menu->exec(m_table->viewport()->mapToGlobal(pos));
+    delete menu;
 }
 
 void MainWindow::showEngineSettings()
