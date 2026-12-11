@@ -59,6 +59,11 @@ ktorrentsearch-qt --help
   las películas sin temporada en el título se aceptan (p. ej. al buscar
   `Blade Runner 2049 s01` aparece la película, no packs de otras series).
   Desactiva la casilla para ver todo lo que devuelvan los motores.
+- **Historial de búsquedas**: la lista «Búsquedas recientes» tiene botón
+  **«Limpiar»** para borrarla y selector **«Máx.»** (0–100, por defecto
+  10; 0 = sin historial) que borra automáticamente las entradas más
+  antiguas al superarlo. Se aplica solo al buscar, sin procesos en
+  segundo plano: la lista vive acotada en memoria y en `QSettings`.
 - **Motores de búsqueda**: botón **«Configurar motores de búsqueda…»** de
   la barra de herramientas (atajo **Ctrl+,**). Desde ahí se
   puede **añadir** un plugin `.py`, **habilitar/deshabilitar** motores,

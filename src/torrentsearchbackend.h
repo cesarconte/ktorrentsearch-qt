@@ -39,6 +39,7 @@ class TorrentSearchBackend : public QObject
     Q_PROPERTY(int enabledEnginesCount READ enabledEnginesCount NOTIFY enginesChanged)
     Q_PROPERTY(bool hasRemovedEngines READ hasRemovedEngines NOTIFY enginesChanged)
     Q_PROPERTY(QStringList recentSearches READ recentSearches NOTIFY recentSearchesChanged)
+    Q_PROPERTY(int recentSearchesLimit READ recentSearchesLimit WRITE setRecentSearchesLimit NOTIFY recentSearchesLimitChanged)
     Q_PROPERTY(bool transmissionInstalled READ transmissionInstalled CONSTANT)
     Q_PROPERTY(QString novaRuntimePath READ novaRuntimePath CONSTANT)
     Q_PROPERTY(bool updatingEngines READ updatingEngines NOTIFY updatingEnginesChanged)
@@ -71,6 +72,7 @@ public:
     int enabledEnginesCount() const { return m_engineManager.enabledEnginesCount(); }
     bool hasRemovedEngines() const { return m_engineManager.hasRemovedEngines(m_settings); }
     QStringList recentSearches() const { return m_recentSearches; }
+    int recentSearchesLimit() const { return m_recentSearchesLimit; }
     bool transmissionInstalled() const { return m_launcher.isTransmissionInstalled(); }
     QString novaRuntimePath() const { return m_novaDir; }
     bool filterExactResults() const { return m_filterExactResults; }
@@ -93,6 +95,11 @@ public:
     Q_INVOKABLE void refreshEngines();
     Q_INVOKABLE void updateEngines();
     Q_INVOKABLE void clearRecentSearches();
+    Q_INVOKABLE void setRecentSearchesLimit(int limit);
+
+    // Helper puro (testeable): añade `query` al frente del historial
+    // acotándolo a `limit` entradas (0 = sin historial, no guarda nada).
+    static QStringList cappedRecentSearches(QStringList recent, const QString &query, int limit);
     Q_INVOKABLE void setFilterExactResults(bool enabled);
 
     // Static forwarders for unit tests and backwards compatibility
@@ -126,6 +133,7 @@ Q_SIGNALS:
     void statusMessageChanged();
     void enginesChanged();
     void recentSearchesChanged();
+    void recentSearchesLimitChanged();
     void filterExactResultsChanged();
     void toastNotification(const QString &message, bool isError);
 
@@ -146,6 +154,7 @@ private:
     QString m_lastSearchQuery;
     QString m_statusMessage;
     QStringList m_recentSearches;
+    int m_recentSearchesLimit = 10;
 
     QList<QPointer<QProcess>> m_activeProcesses;
     QHash<QProcess *, QByteArray> m_processBuffers;

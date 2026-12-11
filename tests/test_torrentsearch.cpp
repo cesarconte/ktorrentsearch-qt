@@ -411,6 +411,27 @@ private Q_SLOTS:
         backend.setFilterExactResults(orig);
         QCOMPARE(backend.filterExactResults(), orig);
     }
+
+    void testRecentSearchesCapAndLimit()
+    {
+        using B = TorrentSearchBackend;
+
+        // Acotación automática: al superar el límite caen las antiguas.
+        QStringList recents;
+        recents = B::cappedRecentSearches(recents, QStringLiteral("uno"), 3);
+        recents = B::cappedRecentSearches(recents, QStringLiteral("dos"), 3);
+        recents = B::cappedRecentSearches(recents, QStringLiteral("tres"), 3);
+        recents = B::cappedRecentSearches(recents, QStringLiteral("cuatro"), 3);
+        QCOMPARE(recents, QStringList({QStringLiteral("cuatro"), QStringLiteral("tres"), QStringLiteral("dos")}));
+
+        // Repetir una búsqueda la sube al frente sin duplicarla.
+        recents = B::cappedRecentSearches(recents, QStringLiteral("dos"), 3);
+        QCOMPARE(recents, QStringList({QStringLiteral("dos"), QStringLiteral("cuatro"), QStringLiteral("tres")}));
+
+        // Límite 0 = sin historial; consulta vacía no añade nada.
+        QVERIFY(B::cappedRecentSearches(recents, QStringLiteral("nueva"), 0).isEmpty());
+        QCOMPARE(B::cappedRecentSearches(recents, QStringLiteral("  "), 3), recents);
+    }
 };
 
 QTEST_MAIN(TestTorrentSearch)

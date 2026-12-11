@@ -40,6 +40,10 @@ TorrentSearchBackend::TorrentSearchBackend(QObject *parent)
 
     m_recentSearches = m_settings.value(QStringLiteral("recentSearches")).toStringList();
     m_filterExactResults = m_settings.value(QStringLiteral("filterExactResults"), true).toBool();
+    m_recentSearchesLimit = qBound(0, m_settings.value(QStringLiteral("recentSearchesLimit"), 10).toInt(), 100);
+    while (m_recentSearches.size() > m_recentSearchesLimit) {
+        m_recentSearches.removeLast();
+    }
 
     m_novaDir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
         + QStringLiteral("/ktorrentsearch-qt/nova3");
@@ -396,13 +400,42 @@ void TorrentSearchBackend::clearRecentSearches()
     Q_EMIT recentSearchesChanged();
 }
 
-void TorrentSearchBackend::addRecentSearch(const QString &query)
+QStringList TorrentSearchBackend::cappedRecentSearches(QStringList recent, const QString &query, int limit)
 {
-    m_recentSearches.removeAll(query);
-    m_recentSearches.prepend(query);
-    while (m_recentSearches.size() > 10) {
+    if (limit <= 0) {
+        return {};
+    }
+    if (query.trimmed().isEmpty()) {
+        return recent;
+    }
+    recent.removeAll(query);
+    recent.prepend(query);
+    while (recent.size() > limit) {
+        recent.removeLast();
+    }
+    return recent;
+}
+
+void TorrentSearchBackend::setRecentSearchesLimit(int limit)
+{
+    const int clamped = qBound(0, limit, 100);
+    if (m_recentSearchesLimit == clamped) {
+        return;
+    }
+    m_recentSearchesLimit = clamped;
+    while (m_recentSearches.size() > m_recentSearchesLimit) {
         m_recentSearches.removeLast();
     }
+    m_settings.setValue(QStringLiteral("recentSearchesLimit"), clamped);
+    m_settings.setValue(QStringLiteral("recentSearches"), m_recentSearches);
+    m_settings.sync();
+    Q_EMIT recentSearchesLimitChanged();
+    Q_EMIT recentSearchesChanged();
+}
+
+void TorrentSearchBackend::addRecentSearch(const QString &query)
+{
+    m_recentSearches = cappedRecentSearches(m_recentSearches, query, m_recentSearchesLimit);
     m_settings.setValue(QStringLiteral("recentSearches"), m_recentSearches);
     m_settings.sync();
     Q_EMIT recentSearchesChanged();

@@ -23,6 +23,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSettings>
+#include <QSpinBox>
 #include <QSplitter>
 #include <QTableWidget>
 #include <QTableWidgetItem>
@@ -45,6 +46,7 @@ MainWindow::MainWindow(TorrentSearchBackend *backend, QWidget *parent)
     connect(m_backend, &TorrentSearchBackend::searchStateChanged, this, &MainWindow::onStatusChanged);
     connect(m_backend, &TorrentSearchBackend::statusMessageChanged, this, &MainWindow::onStatusChanged);
     connect(m_backend, &TorrentSearchBackend::enginesChanged, this, &MainWindow::onEnginesChanged);
+    connect(m_backend, &TorrentSearchBackend::recentSearchesChanged, this, [this]() { refreshEngines(); });
     connect(m_backend, &TorrentSearchBackend::currentCategoryChanged, this, &MainWindow::onCurrentCategoryChanged);
     connect(m_backend, &TorrentSearchBackend::toastNotification, this, &MainWindow::showToast);
     connect(m_backend->resultsModel(), &TorrentFilterProxyModel::countChanged, this, &MainWindow::onResultsChanged);
@@ -370,6 +372,42 @@ void MainWindow::buildSidebar()
     // store pointer via property
     recentList->setObjectName(QStringLiteral("recentList"));
     sidebarLayout->addWidget(recentList);
+
+    // Historial: límite configurable + botón de limpieza. Sin procesos
+    // en segundo plano: el límite se aplica al añadir cada búsqueda y
+    // al cambiarlo aquí; la lista vive acotada en memoria (máx. 100).
+    QHBoxLayout *recentBtnRow = new QHBoxLayout();
+    auto *limitLabel = new QLabel(QStringLiteral("Máx."), m_sidebar);
+    limitLabel->setToolTip(QStringLiteral("Número máximo de búsquedas recientes guardadas "
+                                          "(0 = sin historial). Al superarlo se borran "
+                                          "automáticamente las más antiguas."));
+    recentBtnRow->addWidget(limitLabel);
+
+    auto *limitSpin = new QSpinBox(m_sidebar);
+    limitSpin->setObjectName(QStringLiteral("recentLimitSpin"));
+    limitSpin->setRange(0, 100);
+    limitSpin->setValue(m_backend->recentSearchesLimit());
+    limitSpin->setToolTip(limitLabel->toolTip());
+    limitSpin->setMaximumWidth(64);
+    connect(limitSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int value) {
+        m_backend->setRecentSearchesLimit(value);
+    });
+    connect(m_backend, &TorrentSearchBackend::recentSearchesLimitChanged, this, [this, limitSpin]() {
+        limitSpin->setValue(m_backend->recentSearchesLimit());
+    });
+    recentBtnRow->addWidget(limitSpin);
+
+    auto *clearRecentBtn = new QPushButton(
+        QIcon::fromTheme(QStringLiteral("edit-delete"), QIcon::fromTheme(QStringLiteral("delete"))),
+        QStringLiteral("Limpiar"), m_sidebar);
+    clearRecentBtn->setObjectName(QStringLiteral("clearRecentButton"));
+    clearRecentBtn->setToolTip(QStringLiteral("Borrar el historial de búsquedas recientes"));
+    connect(clearRecentBtn, &QPushButton::clicked, this, [this]() {
+        m_backend->clearRecentSearches();
+    });
+    recentBtnRow->addWidget(clearRecentBtn);
+    recentBtnRow->addStretch(1);
+    sidebarLayout->addLayout(recentBtnRow);
 }
 
 void MainWindow::refreshCategories()
