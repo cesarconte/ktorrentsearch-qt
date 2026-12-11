@@ -7,6 +7,8 @@
 
 #include <QDateTime>
 #include <QLocale>
+
+#include <algorithm>
 #include <QRegularExpression>
 #include <QUrl>
 
@@ -290,6 +292,131 @@ QString TorrentListModel::extractDedupKey(const QString &link, const QString &na
         return QStringLiteral("link:") + link.trimmed().toLower();
     }
     return QStringLiteral("name:") + name.trimmed().toLower();
+}
+
+namespace {
+
+struct SeasonEpisodeInfo {
+    bool hasSeason = false;
+    int season = -1;
+    bool hasEpisode = false;
+    int episode = -1;
+    QStringList coreTokens; // tokens sin temporada/episodio
+};
+
+QStringList normalizeTokens(const QString &text)
+{
+    // Sin acentos (descomposición Unicode), en minúsculas, y cualquier
+    // carácter que no sea letra/número actúa como separador: así
+    // «Blade.Runner_2049» y «blade runner 2049» tokenizan igual.
+    const QString decomposed = text.normalized(QString::NormalizationForm_D);
+    QString cleaned;
+    cleaned.reserve(decomposed.size());
+    for (const QChar c : decomposed) {
+        if (c.category() == QChar::Mark_NonSpacing) {
+            continue;
+        }
+        cleaned.append(c.isLetterOrNumber() ? c : QLatin1Char(' '));
+    }
+    return cleaned.toLower().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+}
+
+SeasonEpisodeInfo parseSeasonEpisode(const QStringList &tokens)
+{
+    static const QRegularExpression reSeasonEpisode(QStringLiteral("^s(\\d{1,2})e(\\d{1,3})$"));
+    static const QRegularExpression reSeason(QStringLiteral("^s(\\d{1,2})$"));
+    static const QRegularExpression reEpisode(QStringLiteral("^e(\\d{1,3})$"));
+    static const QRegularExpression reNx(QStringLiteral("^(\\d{1,2})x(\\d{1,3})$"));
+
+    SeasonEpisodeInfo info;
+    for (int i = 0; i < tokens.size(); ++i) {
+        const QString &token = tokens.at(i);
+
+        // Formas «season 1» / «temporada 1» / «episode 2» / «episodio 2».
+        const bool nextIsNumber = i + 1 < tokens.size()
+            && std::all_of(tokens.at(i + 1).begin(), tokens.at(i + 1).end(),
+                           [](QChar c) { return c.isDigit(); });
+        if (nextIsNumber && (token == QLatin1String("season") || token == QLatin1String("temporada"))) {
+            info.hasSeason = true;
+            info.season = tokens.at(++i).toInt();
+            continue;
+        }
+        if (nextIsNumber && (token == QLatin1String("episode") || token == QLatin1String("episodio"))) {
+            info.hasEpisode = true;
+            info.episode = tokens.at(++i).toInt();
+            continue;
+        }
+
+        if (const QRegularExpressionMatch m = reSeasonEpisode.match(token); m.hasMatch()) {
+            info.hasSeason = true;
+            info.season = m.captured(1).toInt();
+            info.hasEpisode = true;
+            info.episode = m.captured(2).toInt();
+        } else if (const QRegularExpressionMatch m = reSeason.match(token); m.hasMatch()) {
+            info.hasSeason = true;
+            info.season = m.captured(1).toInt();
+        } else if (const QRegularExpressionMatch m = reEpisode.match(token); m.hasMatch()) {
+            info.hasEpisode = true;
+            info.episode = m.captured(1).toInt();
+        } else if (const QRegularExpressionMatch m = reNx.match(token); m.hasMatch()) {
+            info.hasSeason = true;
+            info.season = m.captured(1).toInt();
+            info.hasEpisode = true;
+            info.episode = m.captured(2).toInt();
+        } else {
+            info.coreTokens.append(token);
+        }
+    }
+    return info;
+}
+
+} // namespace
+
+bool TorrentListModel::matchesSearchQuery(const QString &query, const QString &resultName)
+{
+    const QStringList queryTokens = normalizeTokens(query);
+    if (queryTokens.isEmpty()) {
+        return true; // sin búsqueda, sin filtro
+    }
+
+    const QStringList nameTokens = normalizeTokens(resultName);
+    const SeasonEpisodeInfo wanted = parseSeasonEpisode(queryTokens);
+    const SeasonEpisodeInfo present = parseSeasonEpisode(nameTokens);
+
+    // Temporada/episodio: solo se descarta si el título especifica uno
+    // distinto. Sin información de temporada en el título (películas,
+    // packs) se acepta: p. ej. «Blade Runner 2049 s01» debe encontrar
+    // «Blade Runner 2049 (2017)», que no lleva ningún «s01».
+    if (wanted.hasSeason && present.hasSeason && present.season != wanted.season) {
+        return false;
+    }
+    if (wanted.hasEpisode && present.hasEpisode && present.episode != wanted.episode) {
+        return false;
+    }
+
+    const QString joinedName = nameTokens.join(QString());
+    for (const QString &coreToken : wanted.coreTokens) {
+        bool found = false;
+        for (const QString &nameToken : nameTokens) {
+            if (nameToken.contains(coreToken)) {
+                found = true;
+                break;
+            }
+        }
+        // Nombre «pegado» sin separadores: «SpiderMan» para «spider man».
+        if (!found && coreToken.size() >= 4 && joinedName.contains(coreToken)) {
+            found = true;
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    return true;
+}
+
+QStringList TorrentListModel::coreSearchTokens(const QString &query)
+{
+    return parseSeasonEpisode(normalizeTokens(query)).coreTokens;
 }
 
 // =============================================================================

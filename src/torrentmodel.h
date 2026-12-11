@@ -70,6 +70,21 @@ public:
     static QString formatPubDate(qint64 unixTimestamp);
     static QString extractDedupKey(const QString &link, const QString &name);
 
+    // ¿El título del resultado corresponde realmente a la búsqueda?
+    // Exige todas las palabras clave (normalizadas: sin acentos ni
+    // puntuación, insensible a mayúsculas). La temporada/episodio
+    // (s01, s01e02, 1x02, «season 1»…) solo descarta si el título
+    // especifica una temporada/episodio DISTINTO; un título sin esa
+    // información (una película, un pack completo) se acepta.
+    static bool matchesSearchQuery(const QString &query, const QString &resultName);
+
+    // Palabras núcleo de una búsqueda: tokens normalizados sin la
+    // temporada/episodio. Es lo que se envía a los motores: incluir
+    // «s01» en la consulta al sitio hace que muchos devuelvan cero
+    // resultados aunque el título buscado exista; la temporada se
+    // reaplica en cliente con matchesSearchQuery().
+    static QStringList coreSearchTokens(const QString &query);
+
 Q_SIGNALS:
     void countChanged();
 

@@ -195,6 +195,17 @@ void TorrentEngineManager::ensureNovaRuntime(const QString &novaDir, const QStri
                                excludedEngines);
         }
     }
+
+    // Hacer cumplir la lista de eliminados también sobre lo ya presente:
+    // al instalar en ~/.local el origen y el runtime son el mismo
+    // directorio, y reinstalar copiaría de nuevo los .py eliminados.
+    for (const QString &id : excludedEngines) {
+        if (id.isEmpty() || id.contains(QLatin1Char('/')) || id.contains(QLatin1Char('\\'))
+            || id.contains(QStringLiteral(".."))) {
+            continue;
+        }
+        QFile::remove(novaDir + QStringLiteral("/engines/") + id + QStringLiteral(".py"));
+    }
 }
 
 void TorrentEngineManager::loadEnginesCapabilities(const QString &novaDir, QSettings &settings)

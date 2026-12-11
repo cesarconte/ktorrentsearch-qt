@@ -11,6 +11,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QHeaderView>
 #include <QHBoxLayout>
@@ -108,6 +109,21 @@ void MainWindow::buildUi()
         m_backend->resultsModel()->setSortField(field);
     });
     filterRow->addWidget(m_sortCombo);
+
+    auto *exactCheck = new QCheckBox(QStringLiteral("Coincidencias exactas"), central);
+    exactCheck->setChecked(m_backend->filterExactResults());
+    exactCheck->setToolTip(QStringLiteral(
+        "Solo mostrar resultados cuyo título contiene todas las palabras de la búsqueda.\n"
+        "Si indicas temporada/episodio (s01e02), el título debe coincidir cuando lo especifica;\n"
+        "las películas sin temporada en el título se aceptan.\n"
+        "Desactivar: mostrar todo lo que devuelvan los motores."));
+    connect(exactCheck, &QCheckBox::toggled, this, [this](bool on) {
+        m_backend->setFilterExactResults(on);
+    });
+    connect(m_backend, &TorrentSearchBackend::filterExactResultsChanged, this, [this, exactCheck]() {
+        exactCheck->setChecked(m_backend->filterExactResults());
+    });
+    filterRow->addWidget(exactCheck);
 
     QPushButton *clearBtn = new QPushButton(QStringLiteral("Limpiar"), central);
     connect(clearBtn, &QPushButton::clicked, this, &MainWindow::onClear);

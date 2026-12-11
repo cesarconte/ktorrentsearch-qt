@@ -42,6 +42,7 @@ class TorrentSearchBackend : public QObject
     Q_PROPERTY(bool transmissionInstalled READ transmissionInstalled CONSTANT)
     Q_PROPERTY(QString novaRuntimePath READ novaRuntimePath CONSTANT)
     Q_PROPERTY(bool updatingEngines READ updatingEngines NOTIFY updatingEnginesChanged)
+    Q_PROPERTY(bool filterExactResults READ filterExactResults WRITE setFilterExactResults NOTIFY filterExactResultsChanged)
 
 public:
     explicit TorrentSearchBackend(QObject *parent = nullptr);
@@ -72,6 +73,7 @@ public:
     QStringList recentSearches() const { return m_recentSearches; }
     bool transmissionInstalled() const { return m_launcher.isTransmissionInstalled(); }
     QString novaRuntimePath() const { return m_novaDir; }
+    bool filterExactResults() const { return m_filterExactResults; }
 
     Q_INVOKABLE void search(const QString &query);
     Q_INVOKABLE void stopSearch();
@@ -91,6 +93,7 @@ public:
     Q_INVOKABLE void refreshEngines();
     Q_INVOKABLE void updateEngines();
     Q_INVOKABLE void clearRecentSearches();
+    Q_INVOKABLE void setFilterExactResults(bool enabled);
 
     // Static forwarders for unit tests and backwards compatibility
     static QVector<SearchEngineInfo> parseCapabilitiesXml(const QString &xmlContent)
@@ -123,6 +126,7 @@ Q_SIGNALS:
     void statusMessageChanged();
     void enginesChanged();
     void recentSearchesChanged();
+    void filterExactResultsChanged();
     void toastNotification(const QString &message, bool isError);
 
 private:
@@ -137,6 +141,7 @@ private:
     TorrentClientLauncher m_launcher;
 
     QString m_novaDir;
+    bool m_filterExactResults = true;
     QString m_currentCategory = QStringLiteral("all");
     QString m_lastSearchQuery;
     QString m_statusMessage;

@@ -52,6 +52,13 @@ ktorrentsearch-qt --help
   se muestra/oculta con el botón **«Barra lateral»** de la barra de
   herramientas o el atajo **Ctrl+B**. Su visibilidad y el ancho del panel
   se recuerdan entre sesiones.
+- **Coincidencias exactas** (activado por defecto): solo se muestran
+  resultados cuyo título contiene **todas** las palabras de la búsqueda,
+  ignorando acentos y puntuación. Si indicas temporada/episodio (`s01e02`,
+  `1x02`, «season 1»…), el título debe coincidir cuando lo especifica;
+  las películas sin temporada en el título se aceptan (p. ej. al buscar
+  `Blade Runner 2049 s01` aparece la película, no packs de otras series).
+  Desactiva la casilla para ver todo lo que devuelvan los motores.
 - **Motores de búsqueda**: botón **«Configurar motores de búsqueda…»** de
   la barra de herramientas (atajo **Ctrl+,**). Desde ahí se
   puede **añadir** un plugin `.py`, **habilitar/deshabilitar** motores,

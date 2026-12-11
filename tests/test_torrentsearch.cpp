@@ -180,7 +180,20 @@ private Q_SLOTS:
     {
         TorrentSearchBackend backend;
         QVERIFY(!backend.novaRuntimePath().isEmpty());
-        QVERIFY(backend.engines().size() >= 10);
+
+        // El runtime del usuario puede tener motores eliminados a
+        // propósito; el conteo de motores por defecto se verifica
+        // sobre una copia temporal prístina.
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString tempNovaDir = tempDir.path() + QStringLiteral("/nova3");
+        const QString settingsPath = tempDir.path() + QStringLiteral("/settings.ini");
+        QSettings tempSettings(settingsPath, QSettings::IniFormat);
+
+        TorrentEngineManager manager;
+        manager.ensureNovaRuntime(tempNovaDir);
+        manager.loadEnginesCapabilities(tempNovaDir, tempSettings);
+        QVERIFY(manager.enginesList().size() >= 10);
     }
 
     void testRemoveAndRestoreEngine()
@@ -231,7 +244,17 @@ private Q_SLOTS:
             return false;
         };
 
-        const QString id = QStringLiteral("torlock");
+        // Motor cualquiera presente en el runtime del usuario (puede
+        // haber eliminado algunos desde el propio diálogo).
+        QString id;
+        for (const QVariant &v : backend.engines()) {
+            const QString candidate = v.toMap().value(QStringLiteral("id")).toString();
+            if (candidate != QStringLiteral("jackett") && !candidate.isEmpty()) {
+                id = candidate;
+                break;
+            }
+        }
+        QVERIFY(!id.isEmpty());
         bool found = false;
         const bool orig = backendEnabled(id, &found);
         QVERIFY(found);
@@ -266,7 +289,15 @@ private Q_SLOTS:
     void testEngineSettingsStagedRemoval()
     {
         TorrentSearchBackend backend;
-        const QString id = QStringLiteral("torlock");
+        QString id;
+        for (const QVariant &v : backend.engines()) {
+            const QString candidate = v.toMap().value(QStringLiteral("id")).toString();
+            if (candidate != QStringLiteral("jackett") && !candidate.isEmpty()) {
+                id = candidate;
+                break;
+            }
+        }
+        QVERIFY(!id.isEmpty());
 
         auto backendHasEngine = [&backend](const QString &engineId) {
             for (const QVariant &v : backend.engines()) {
@@ -312,6 +343,73 @@ private Q_SLOTS:
         QAction *toggle = window.findChild<QAction *>(QStringLiteral("sidebarAction"));
         QVERIFY(toggle != nullptr);
         QCOMPARE(toggle->isChecked(), window.isSidebarVisible());
+    }
+
+    void testMatchesSearchQuery()
+    {
+        using M = TorrentListModel;
+
+        // Ejemplo: «Blade Runner 2049 s01» encuentra la película (sin
+        // ningún s01 en el título) pero no resultados parciales.
+        QVERIFY(M::matchesSearchQuery(QStringLiteral("Blade Runner 2049 s01"),
+                                      QStringLiteral("Blade Runner 2049 2017 1080p BluRay")));
+        QVERIFY(M::matchesSearchQuery(QStringLiteral("Blade Runner 2049 s01"),
+                                      QStringLiteral("Blade.Runner.2049.2017.2160p.WEB-DL")));
+        QVERIFY(!M::matchesSearchQuery(QStringLiteral("Blade Runner 2049 s01"),
+                                       QStringLiteral("Blade Runner (1982) 1080p")));
+        QVERIFY(!M::matchesSearchQuery(QStringLiteral("Blade Runner 2049 s01"),
+                                       QStringLiteral("Runner Runner 2013")));
+        QVERIFY(!M::matchesSearchQuery(QStringLiteral("Blade Runner 2049 s01"),
+                                       QStringLiteral("Blade S01E01 720p")));
+
+        // Temporada/episodio: si el título lo especifica, debe coincidir.
+        QVERIFY(M::matchesSearchQuery(QStringLiteral("the last of us s01e02"),
+                                      QStringLiteral("The Last of Us S01E02 2160p WEB")));
+        QVERIFY(M::matchesSearchQuery(QStringLiteral("the last of us s01e02"),
+                                      QStringLiteral("The Last of Us S1E2")));
+        QVERIFY(!M::matchesSearchQuery(QStringLiteral("the last of us s01e02"),
+                                       QStringLiteral("The Last of Us S02E02")));
+        QVERIFY(!M::matchesSearchQuery(QStringLiteral("the last of us s01e02"),
+                                       QStringLiteral("The Last of Us S01E03")));
+        QVERIFY(M::matchesSearchQuery(QStringLiteral("the last of us s01e02"),
+                                      QStringLiteral("The Last of Us Season 1")));
+        QVERIFY(M::matchesSearchQuery(QStringLiteral("breaking bad 1x02"),
+                                      QStringLiteral("Breaking.Bad.S01E02.HDTV")));
+
+        // Acentos, separadores y títulos sin espacios.
+        QVERIFY(M::matchesSearchQuery(QStringLiteral("Amélie"), QStringLiteral("Amelie 2001 1080p")));
+        QVERIFY(M::matchesSearchQuery(QStringLiteral("blade-runner_2049"), QStringLiteral("Blade Runner 2049")));
+        QVERIFY(M::matchesSearchQuery(QStringLiteral("spider man"), QStringLiteral("SpiderMan.2023.1080p")));
+
+        // Sin búsqueda no se filtra; una palabra debe estar completa.
+        QVERIFY(M::matchesSearchQuery(QString(), QStringLiteral("Cualquier cosa")));
+        QVERIFY(M::matchesSearchQuery(QStringLiteral("ubuntu"), QStringLiteral("ubuntu-24.04-desktop-amd64.iso")));
+        QVERIFY(!M::matchesSearchQuery(QStringLiteral("ubuntu"), QStringLiteral("Debian 12 netinst")));
+
+        // Palabras núcleo que se envían a los motores.
+        QCOMPARE(M::coreSearchTokens(QStringLiteral("Blade Runner 2049 s01")),
+                 QStringList({QStringLiteral("blade"), QStringLiteral("runner"), QStringLiteral("2049")}));
+        QCOMPARE(M::coreSearchTokens(QStringLiteral("the last of us s01e02")),
+                 QStringList({QStringLiteral("the"), QStringLiteral("last"), QStringLiteral("of"), QStringLiteral("us")}));
+        QCOMPARE(M::coreSearchTokens(QStringLiteral("Breaking Bad 1x02")),
+                 QStringList({QStringLiteral("breaking"), QStringLiteral("bad")}));
+        QCOMPARE(M::coreSearchTokens(QStringLiteral("Amélie season 1")),
+                 QStringList({QStringLiteral("amelie")}));
+    }
+
+    void testFilterExactResultsToggle()
+    {
+        TorrentSearchBackend backend;
+        const bool orig = backend.filterExactResults();
+
+        backend.setFilterExactResults(!orig);
+        QCOMPARE(backend.filterExactResults(), !orig);
+
+        const QSettings settings(QStringLiteral("Cesar"), QStringLiteral("ktorrentsearch-qt"));
+        QCOMPARE(settings.value(QStringLiteral("filterExactResults")).toBool(), !orig);
+
+        backend.setFilterExactResults(orig);
+        QCOMPARE(backend.filterExactResults(), orig);
     }
 };
 

@@ -39,6 +39,7 @@ TorrentSearchBackend::TorrentSearchBackend(QObject *parent)
             this, &TorrentSearchBackend::toastNotification);
 
     m_recentSearches = m_settings.value(QStringLiteral("recentSearches")).toStringList();
+    m_filterExactResults = m_settings.value(QStringLiteral("filterExactResults"), true).toBool();
 
     m_novaDir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
         + QStringLiteral("/ktorrentsearch-qt/nova3");
@@ -73,6 +74,22 @@ void TorrentSearchBackend::setCurrentCategory(const QString &category)
     m_currentCategory = norm;
     Q_EMIT currentCategoryChanged();
 
+    if (!m_lastSearchQuery.trimmed().isEmpty()) {
+        search(m_lastSearchQuery);
+    }
+}
+
+void TorrentSearchBackend::setFilterExactResults(bool enabled)
+{
+    if (m_filterExactResults == enabled) {
+        return;
+    }
+    m_filterExactResults = enabled;
+    m_settings.setValue(QStringLiteral("filterExactResults"), enabled);
+    m_settings.sync();
+    Q_EMIT filterExactResultsChanged();
+
+    // Los resultados ya descartados solo vuelven buscando de nuevo.
     if (!m_lastSearchQuery.trimmed().isEmpty()) {
         search(m_lastSearchQuery);
     }
@@ -141,6 +158,17 @@ void TorrentSearchBackend::search(const QString &query)
             QByteArray &buf = m_processBuffers[proc];
             buf.append(proc->readAllStandardOutput());
 
+            // Afinado de resultados: los motores devuelven coincidencias
+            // parciales (cualquier palabra); se acepta solo lo que cumple
+            // la búsqueda completa (ver TorrentListModel::matchesSearchQuery).
+            auto tryAddItem = [this](const TorrentItem &item) {
+                if (m_filterExactResults
+                    && !TorrentListModel::matchesSearchQuery(m_lastSearchQuery, item.name)) {
+                    return false;
+                }
+                return m_sourceModel.addOrMergeItem(item);
+            };
+
             int newlineIdx = -1;
             while ((newlineIdx = buf.indexOf('\n')) != -1) {
                 const QByteArray rawLine = buf.left(newlineIdx).trimmed();
@@ -150,7 +178,7 @@ void TorrentSearchBackend::search(const QString &query)
                 }
                 const QString lineStr = QString::fromUtf8(rawLine);
                 if (auto parsed = TorrentListModel::parseNovaLine(lineStr, engineId, engineName)) {
-                    if (m_sourceModel.addOrMergeItem(*parsed)) {
+                    if (tryAddItem(*parsed)) {
                         for (SearchEngineInfo &e : m_engineManager.enginesList()) {
                             if (e.id == engineId) {
                                 e.resultCount++;
@@ -165,7 +193,7 @@ void TorrentSearchBackend::search(const QString &query)
                 const QString lineStr = QString::fromUtf8(buf.trimmed());
                 buf.clear();
                 if (auto parsed = TorrentListModel::parseNovaLine(lineStr, engineId, engineName)) {
-                    if (m_sourceModel.addOrMergeItem(*parsed)) {
+                    if (tryAddItem(*parsed)) {
                         for (SearchEngineInfo &e : m_engineManager.enginesList()) {
                             if (e.id == engineId) {
                                 e.resultCount++;
@@ -224,7 +252,19 @@ void TorrentSearchBackend::search(const QString &query)
             engineId,
             m_currentCategory,
         };
-        args.append(cleanQuery.split(QLatin1Char(' '), Qt::SkipEmptyParts));
+        // Con el afinado activo se consulta a los motores solo por las
+        // palabras núcleo (el título): «s01» en la consulta al sitio
+        // hace que muchos devuelvan cero resultados. La temporada/
+        // episodio se reaplica en cliente (tryAddItem). Si no quedan
+        // palabras núcleo (consulta solo «s01e02»), se envía tal cual.
+        QStringList engineWords = cleanQuery.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        if (m_filterExactResults) {
+            const QStringList coreWords = TorrentListModel::coreSearchTokens(cleanQuery);
+            if (!coreWords.isEmpty()) {
+                engineWords = coreWords;
+            }
+        }
+        args.append(engineWords);
         proc->start(QStringLiteral("python3"), args);
     }
 
